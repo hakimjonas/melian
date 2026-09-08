@@ -1013,4 +1013,127 @@ class RouterBuilderSpec extends FunSuite {
     assert(bodyContent.contains("""data: {"n":1}"""), s"Missing encoded first event: $bodyContent")
     assert(bodyContent.contains("""data: {"n":2}"""), s"Missing encoded second event: $bodyContent")
   }
+
+  // --- Sum types: enums and sealed hierarchies ---
+
+  import net.ghoula.sarati.codec.JsonDecoders.given
+  import net.ghoula.sarati.codec.JsonEncoders.given
+
+  enum SpecStatus {
+    case Active, Inactive, Archived
+  }
+
+  enum SpecShape {
+    case Circle(radius: Double)
+    case Rectangle(width: Double, height: Double)
+  }
+
+  sealed trait SpecPayment
+  case class SpecCard(number: String) extends SpecPayment
+  case class SpecCash(amount: Double) extends SpecPayment
+
+  given Encoder[SpecShape, JsonValue] = Encoder.derived
+  given Decoder[JsonValue, SpecShape] = Decoder.derived
+  given Validator[SpecShape] = Validator.derive
+
+  given Encoder[SpecPayment, JsonValue] = Encoder.derived
+  given Decoder[JsonValue, SpecPayment] = Decoder.derived
+  given Validator[SpecPayment] = Validator.derive
+
+  test("GET with enum query param extracts the matching case") {
+    val handler: Query["status", SpecStatus] => Eru[Nothing, Ok[String]] =
+      (status: Query["status", SpecStatus]) => Eru.succeed(Ok(s"status-${status}"))
+
+    val router = Router.builder.get("/widgets", handler).build.getOrElse(fail("build failed"))
+    val response = run(router.toHandler, requestWithQuery(Method.GET, "/widgets?status=Active"))
+
+    assertEquals(response.status, StatusCode.Ok)
+    assert(bodyText(response).contains("status-Active"), s"Expected Active, got: ${bodyText(response)}")
+  }
+
+  test("GET with invalid enum query param returns a 400 naming the accepted labels") {
+    val handler: Query["status", SpecStatus] => Eru[Nothing, Ok[String]] =
+      (status: Query["status", SpecStatus]) => Eru.succeed(Ok(s"status-${status}"))
+
+    val router = Router.builder.get("/widgets", handler).build.getOrElse(fail("build failed"))
+    val response = run(router.toHandler, requestWithQuery(Method.GET, "/widgets?status=active"))
+
+    assertEquals(response.status, StatusCode.BadRequest)
+    val body = bodyText(response)
+    assert(body.contains("status"), s"Should mention param name: $body")
+    assert(body.contains("Active"), s"Should list accepted labels: $body")
+  }
+
+  test("POST with tagged ADT enum body decodes the _type variant") {
+    val handler: Json[SpecShape] => Eru[Nothing, Ok[String]] =
+      (shape: Json[SpecShape]) =>
+        Eru.succeed(Ok(shape match {
+          case SpecShape.Circle(r) => s"circle-$r"
+          case SpecShape.Rectangle(w, h) => s"rect-$w-$h"
+        }))
+
+    val router = Router.builder.post("/shapes", handler).build.getOrElse(fail("build failed"))
+    val response = run(
+      router.toHandler,
+      requestWith(
+        Method.POST,
+        "/shapes",
+        body = Body.text("""{"_type":"Circle","radius":4.5}""", MediaType.applicationJson),
+        headerPairs = List("Content-Type" -> "application/json")
+      )
+    )
+
+    assertEquals(response.status, StatusCode.Ok)
+    assert(bodyText(response).contains("circle-4.5"), s"Expected decoded Circle, got: ${bodyText(response)}")
+  }
+
+  test("POST with unknown _type tag is rejected as a decode failure") {
+    val handler: Json[SpecShape] => Eru[Nothing, Ok[String]] =
+      (shape: Json[SpecShape]) => Eru.succeed(Ok(shape.toString))
+
+    val router = Router.builder.post("/shapes", handler).build.getOrElse(fail("build failed"))
+    val response = run(
+      router.toHandler,
+      requestWith(
+        Method.POST,
+        "/shapes",
+        body = Body.text("""{"_type":"Triangle","sides":3}""", MediaType.applicationJson),
+        headerPairs = List("Content-Type" -> "application/json")
+      )
+    )
+
+    // Melian's error taxonomy reserves 422 for Valar validation failures; an unrecognized
+    // discriminator is a body decode failure and surfaces as 400.
+    assertEquals(response.status, StatusCode.BadRequest)
+    assert(
+      bodyText(response).contains("Invalid request body structure"),
+      s"Expected problem+json decode failure, got: ${bodyText(response)}"
+    )
+  }
+
+  test("GET returns an ADT enum response serialized with the _type tag") {
+    val handler: Path[UUID] => Eru[Nothing, Ok[SpecShape]] =
+      _ => Eru.succeed(Ok(SpecShape.Circle(2.5)))
+
+    val router = Router.builder.get("/shapes/:id", handler).build.getOrElse(fail("build failed"))
+    val response = run(router.toHandler, requestWith(Method.GET, "/shapes/550e8400-e29b-41d4-a716-446655440000"))
+
+    assertEquals(response.status, StatusCode.Ok)
+    val body = bodyText(response)
+    assert(body.contains("\"_type\":\"Circle\""), s"Expected _type tag, got: $body")
+    assert(body.contains("\"radius\":2.5"), s"Expected radius field, got: $body")
+  }
+
+  test("GET returns a sealed trait response serialized with the _type tag") {
+    val handler: Path[UUID] => Eru[Nothing, Ok[SpecPayment]] =
+      _ => Eru.succeed(Ok(SpecCard("1234-5678")))
+
+    val router = Router.builder.get("/payments/:id", handler).build.getOrElse(fail("build failed"))
+    val response = run(router.toHandler, requestWith(Method.GET, "/payments/550e8400-e29b-41d4-a716-446655440000"))
+
+    assertEquals(response.status, StatusCode.Ok)
+    val body = bodyText(response)
+    assert(body.contains("\"_type\":\"SpecCard\""), s"Expected _type tag, got: $body")
+    assert(body.contains("\"number\":\"1234-5678\""), s"Expected number field, got: $body")
+  }
 }
