@@ -20,59 +20,136 @@ object SchemaGen {
     import q.reflect.*
 
     val dealiased = tpe.dealias
-    val fullName = dealiased.typeSymbol.fullName
 
-    fullName match {
-      case "scala.Predef$.String" | "java.lang.String" => '{ TypeSchema.StringSchema }
-      case "scala.Int" => '{ TypeSchema.IntSchema }
-      case "scala.Long" => '{ TypeSchema.LongSchema }
-      case "scala.Double" => '{ TypeSchema.DoubleSchema }
-      case "scala.Boolean" => '{ TypeSchema.BooleanSchema }
-      case "java.util.UUID" => '{ TypeSchema.UuidSchema }
-      case "scala.Unit" | "scala.Nothing" => '{ TypeSchema.UnitSchema }
-      case _ if visited.contains(fullName) =>
-        val name = Expr(dealiased.typeSymbol.name)
-        '{ TypeSchema.Ref($name) }
-      case _ =>
-        dealiased match {
-          case AppliedType(base, List(inner)) if base.typeSymbol.fullName == "scala.Option" =>
-            val innerSchema = schemaFor(inner, visited)
-            '{ TypeSchema.OptionalSchema($innerSchema) }
+    dealiased match {
+      case OrType(_, _) =>
+        // Anonymous union types have no symbol-backed name (typeSymbol on an OrType yields
+        // garbage), so dispatch before the fullName lookup and emit an untagged inline union.
+        val variants = flattenOrType(dealiased)
+        val variantExprs = variants.map(v => schemaFor(v, visited))
+        '{ TypeSchema.OneOfSchema("", Vector(${ Varargs(variantExprs) }*), None, Map.empty, None) }
 
-          case AppliedType(base, List(inner))
-              if base.typeSymbol.fullName == "scala.collection.immutable.List"
-                || base.typeSymbol.fullName == "scala.collection.immutable.Vector"
-                || base.typeSymbol.fullName == "scala.collection.immutable.Seq" =>
-            val itemSchema = schemaFor(inner, visited)
-            '{ TypeSchema.ArraySchema($itemSchema) }
+      case other =>
+        val fullName = other.typeSymbol.fullName
 
-          case _ if dealiased.typeSymbol.flags.is(Flags.Enum) && !dealiased.typeSymbol.flags.is(Flags.Case) =>
-            val enumName = dealiased.typeSymbol.name
-            val children = dealiased.typeSymbol.children.map(c => Expr(c.name))
-            val nameExpr = Expr(enumName)
-            '{ TypeSchema.EnumSchema($nameExpr, Vector(${ Varargs(children) }*)) }
-
-          case _ if dealiased.typeSymbol.flags.is(Flags.Case) && dealiased.typeSymbol.isClassDef =>
-            objectSchema(dealiased, visited)
-
-          case _ =>
-            val name = Expr(dealiased.typeSymbol.name)
+        fullName match {
+          case "scala.Predef$.String" | "java.lang.String" => '{ TypeSchema.StringSchema }
+          case "scala.Int" => '{ TypeSchema.IntSchema }
+          case "scala.Long" => '{ TypeSchema.LongSchema }
+          case "scala.Double" => '{ TypeSchema.DoubleSchema }
+          case "scala.Boolean" => '{ TypeSchema.BooleanSchema }
+          case "java.util.UUID" => '{ TypeSchema.UuidSchema }
+          case "scala.Unit" | "scala.Nothing" => '{ TypeSchema.UnitSchema }
+          case _ if visited.contains(fullName) =>
+            val name = Expr(other.typeSymbol.name)
             '{ TypeSchema.Ref($name) }
+          case _ =>
+            other match {
+              case AppliedType(base, List(inner)) if base.typeSymbol.fullName == "scala.Option" =>
+                val innerSchema = schemaFor(inner, visited)
+                '{ TypeSchema.OptionalSchema($innerSchema) }
+
+              case AppliedType(base, List(inner))
+                  if base.typeSymbol.fullName == "scala.collection.immutable.List"
+                    || base.typeSymbol.fullName == "scala.collection.immutable.Vector"
+                    || base.typeSymbol.fullName == "scala.collection.immutable.Seq" =>
+                val itemSchema = schemaFor(inner, visited)
+                '{ TypeSchema.ArraySchema($itemSchema) }
+
+              case _ if other.typeSymbol.flags.is(Flags.Enum) && !other.typeSymbol.flags.is(Flags.Case) =>
+                val sym = other.typeSymbol
+                val isSimple = sym.children.forall { c =>
+                  !c.isClassDef || c.caseFields.isEmpty
+                }
+                if isSimple then {
+                  val enumName = sym.name
+                  val children = sym.children.map(c => Expr(c.name))
+                  val nameExpr = Expr(enumName)
+                  '{ TypeSchema.EnumSchema($nameExpr, Vector(${ Varargs(children) }*)) }
+                } else emitAdtOneOf(other, visited)
+
+              case _ if other.typeSymbol.flags.is(Flags.Case) && other.typeSymbol.isClassDef =>
+                objectSchema(other, visited)
+
+              case _ if other.typeSymbol.flags.is(Flags.Sealed) && other.typeSymbol.children.nonEmpty =>
+                emitAdtOneOf(other, visited)
+
+              case _ =>
+                val name = Expr(other.typeSymbol.name)
+                '{ TypeSchema.Ref($name) }
+            }
         }
     }
   }
 
-  private def objectSchema(using q: Quotes)(tpe: q.reflect.TypeRepr, visited: Set[String]): Expr[TypeSchema] = {
+  /** Flattens a right-associative chain of union types into its member types. */
+  private def flattenOrType(using q: Quotes)(tpe: q.reflect.TypeRepr): List[q.reflect.TypeRepr] = {
+    import q.reflect.*
+    tpe match {
+      case OrType(left, right) => flattenOrType(left) ++ flattenOrType(right)
+      case other => List(other)
+    }
+  }
+
+  /** Emits a tagged `OneOfSchema` for an ADT enum or sealed hierarchy.
+    *
+    * Each case becomes an `ObjectSchema` variant carrying the discriminator property plus the
+    * case's own fields, named by the case label (Sarati serializes `_type` with exactly that
+    * label). The mapping table records `caseLabel -> variantName` so OpenAPI readers — and
+    * arda_openapi's generated client switch — can dispatch. Recursion through the hierarchy (e.g. a
+    * variant field referencing the parent type) is cut off by the `visited` set into a `Ref`, so
+    * cyclic ADTs terminate. A `@discriminator("name")` annotation on the parent overrides the
+    * property name.
+    */
+  private def emitAdtOneOf(using q: Quotes)(tpe: q.reflect.TypeRepr, visited: Set[String]): Expr[TypeSchema] = {
+    val sym = tpe.typeSymbol
+    val nameExpr = Expr(sym.name)
+    val discProperty = annotationValue(sym.annotations, "discriminator").getOrElse("_type")
+    val discNameExpr = Expr(discProperty)
+    val descExpr = extractAnnotation(sym.annotations, "description")
+    val nextVisited = visited + sym.fullName
+
+    val children = sym.children
+
+    val variantExprs: List[Expr[TypeSchema]] = children.map { child =>
+      val childTpe = child.typeRef.dealias
+      val childSym = childTpe.typeSymbol
+      val childVisited = nextVisited + childSym.fullName
+      val childNameExpr = Expr(childSym.name)
+      val tagField = '{ FieldSchema($discNameExpr, TypeSchema.StringSchema, required = true) }
+      val caseFieldExprs = caseFieldsOf(childTpe, childVisited)
+      val fieldsExpr = '{ Vector(${ Varargs(tagField :: caseFieldExprs) }*) }
+      val childDescExpr = extractAnnotation(childSym.annotations, "description")
+      '{ TypeSchema.ObjectSchema($childNameExpr, $fieldsExpr, $childDescExpr) }
+    }
+
+    val mapping = children.map(c => c.name -> c.name).toMap
+    val mappingExpr: Expr[Map[String, String]] = Expr(mapping)
+
+    '{
+      TypeSchema.OneOfSchema(
+        $nameExpr,
+        Vector(${ Varargs(variantExprs) }*),
+        Some($discNameExpr),
+        $mappingExpr,
+        $descExpr
+      )
+    }
+  }
+
+  /** The case fields of a case class as `FieldSchema` expressions, recursing into field types with
+    * `visited` already carrying the enclosing type's full name.
+    */
+  private def caseFieldsOf(using
+    q: Quotes
+  )(
+    tpe: q.reflect.TypeRepr,
+    visited: Set[String]
+  ): List[Expr[FieldSchema]] = {
     import q.reflect.*
 
     val sym = tpe.typeSymbol
-    val name = Expr(sym.name)
-    val caseFields = sym.caseFields
-    val nextVisited = visited + sym.fullName
-
-    val typeDescExpr = extractAnnotation(sym.annotations, "description")
-
-    val fieldExprs: List[Expr[FieldSchema]] = caseFields.map { field =>
+    sym.caseFields.map { field =>
       val fieldName = Expr(field.name)
       val fieldType = tpe.memberType(field)
       val isOptional = fieldType.dealias match {
@@ -80,11 +157,20 @@ object SchemaGen {
         case _ => false
       }
       val requiredExpr = Expr(!isOptional)
-      val fieldSchema = schemaFor(fieldType, nextVisited)
+      val fieldSchema = schemaFor(fieldType, visited)
       val descExpr = extractAnnotation(field.annotations, "description")
       val exampleExpr = extractAnnotation(field.annotations, "example")
       '{ FieldSchema($fieldName, $fieldSchema, $requiredExpr, $descExpr, $exampleExpr) }
     }
+  }
+
+  private def objectSchema(using q: Quotes)(tpe: q.reflect.TypeRepr, visited: Set[String]): Expr[TypeSchema] = {
+    val sym = tpe.typeSymbol
+    val name = Expr(sym.name)
+    val nextVisited = visited + sym.fullName
+
+    val typeDescExpr = extractAnnotation(sym.annotations, "description")
+    val fieldExprs = caseFieldsOf(tpe, nextVisited)
 
     val fieldsExpr = '{ Vector(${ Varargs(fieldExprs) }*) }
     '{ TypeSchema.ObjectSchema($name, $fieldsExpr, $typeDescExpr) }
@@ -246,16 +332,28 @@ object SchemaGen {
     annotations: List[q.reflect.Term],
     annotationName: String
   ): Expr[Option[String]] = {
+    annotationValue(annotations, annotationName) match {
+      case Some(value) =>
+        val v = Expr(value)
+        '{ Some($v) }
+      case None => '{ None }
+    }
+  }
+
+  /** Reads a string-valued annotation argument at compile time, for code that must act on the value
+    * during expansion (e.g. the `@discriminator` property name).
+    */
+  private def annotationValue(using
+    q: Quotes
+  )(
+    annotations: List[q.reflect.Term],
+    annotationName: String
+  ): Option[String] = {
     import q.reflect.*
     annotations.collectFirst {
       case Apply(Select(New(tpt), _), List(Literal(StringConstant(value))))
           if tpt.tpe.typeSymbol.name == annotationName =>
         value
-    } match {
-      case Some(value) =>
-        val v = Expr(value)
-        '{ Some($v) }
-      case None => '{ None }
     }
   }
 
