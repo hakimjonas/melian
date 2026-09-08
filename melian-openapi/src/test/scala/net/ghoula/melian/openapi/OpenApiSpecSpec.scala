@@ -384,6 +384,179 @@ class OpenApiSpecSpec extends FunSuite {
     assert(output.contains("application/x-www-form-urlencoded"), s"Missing form-urlencoded: $output")
   }
 
+  // --- Tagged unions (oneOf) ---
+
+  private def circleVariant: TypeSchema.ObjectSchema = TypeSchema.ObjectSchema(
+    "Circle",
+    Vector(
+      FieldSchema("_type", TypeSchema.StringSchema, required = true),
+      FieldSchema("radius", TypeSchema.DoubleSchema, required = true)
+    )
+  )
+
+  private def rectangleVariant: TypeSchema.ObjectSchema = TypeSchema.ObjectSchema(
+    "Rectangle",
+    Vector(
+      FieldSchema("_type", TypeSchema.StringSchema, required = true),
+      FieldSchema("width", TypeSchema.DoubleSchema, required = true),
+      FieldSchema("height", TypeSchema.DoubleSchema, required = true)
+    )
+  )
+
+  test("ADT enum emits oneOf with discriminator property and mapping") {
+    val shapeUnion = TypeSchema.OneOfSchema(
+      "Shape",
+      Vector(circleVariant, rectangleVariant),
+      Some("_type"),
+      Map("Circle" -> "Circle", "Rectangle" -> "Rectangle")
+    )
+    val route = OperationSchema(
+      pathTemplate = "/shapes",
+      method = "GET",
+      parameters = Vector.empty,
+      requestBody = None,
+      responseStatus = 200,
+      responseBody = Some(shapeUnion),
+      isEventStream = false
+    )
+    val spec = OpenApiSpec.generate(info, Vector(route))
+    val output = json(spec)
+
+    assert(output.contains("\"oneOf\""), s"Missing oneOf: $output")
+    assert(output.contains("\"propertyName\":\"_type\""), s"Missing discriminator: $output")
+    assert(
+      output.contains("\"Circle\":\"#/components/schemas/Circle\"") &&
+        output.contains("\"Rectangle\":\"#/components/schemas/Rectangle\""),
+      s"Missing mapping: $output"
+    )
+    // Variants render as $refs inside oneOf...
+    assert(
+      output.contains(
+        "\"oneOf\":[{\"$ref\":\"#/components/schemas/Circle\"},{\"$ref\":\"#/components/schemas/Rectangle\"}]"
+      ),
+      s"Missing variant refs: $output"
+    )
+    // ...and the union itself plus all variants are registered as components (no dangling refs).
+    assert(output.contains("\"Shape\":{"), s"Missing Shape component: $output")
+    assert(output.contains("\"Circle\":{"), s"Missing Circle component: $output")
+    assert(output.contains("\"Rectangle\":{"), s"Missing Rectangle component: $output")
+  }
+
+  test("named union usage sites render as a $ref to the component") {
+    val shapeUnion = TypeSchema.OneOfSchema(
+      "Shape",
+      Vector(circleVariant, rectangleVariant),
+      Some("_type"),
+      Map("Circle" -> "Circle", "Rectangle" -> "Rectangle")
+    )
+    val route = OperationSchema(
+      pathTemplate = "/shapes/:id",
+      method = "GET",
+      parameters = Vector(ParameterSchema("id", ParameterLocation.Path, TypeSchema.UuidSchema, required = true)),
+      requestBody = Some(shapeUnion),
+      responseStatus = 200,
+      responseBody = None,
+      isEventStream = false
+    )
+    val spec = OpenApiSpec.generate(info, Vector(route))
+    val output = json(spec)
+
+    assert(
+      output.contains("\"schema\":{\"$ref\":\"#/components/schemas/Shape\"}"),
+      s"Request body should ${"$"}ref the named union: $output"
+    )
+  }
+
+  test("@discriminator override changes the emitted property name") {
+    val tagged = TypeSchema.OneOfSchema(
+      "Tagged",
+      Vector(
+        TypeSchema.ObjectSchema(
+          "Small",
+          Vector(
+            FieldSchema("kind", TypeSchema.StringSchema, required = true),
+            FieldSchema("size", TypeSchema.IntSchema, required = true)
+          )
+        )
+      ),
+      Some("kind"),
+      Map("Small" -> "Small")
+    )
+    val route = OperationSchema(
+      pathTemplate = "/tagged",
+      method = "GET",
+      parameters = Vector.empty,
+      requestBody = None,
+      responseStatus = 200,
+      responseBody = Some(tagged),
+      isEventStream = false
+    )
+    val spec = OpenApiSpec.generate(info, Vector(route))
+    val output = json(spec)
+
+    assert(output.contains("\"propertyName\":\"kind\""), s"Expected custom discriminator property: $output")
+    assert(!output.contains("\"_type\""), s"Default _type must not appear: $output")
+  }
+
+  test("anonymous union renders inline untagged oneOf with registered object variants") {
+    val anonymous = TypeSchema.OneOfSchema(
+      "",
+      Vector(TypeSchema.IntSchema, TypeSchema.StringSchema),
+      None,
+      Map.empty
+    )
+    val route = OperationSchema(
+      pathTemplate = "/search",
+      method = "GET",
+      parameters = Vector.empty,
+      requestBody = None,
+      responseStatus = 200,
+      responseBody = Some(anonymous),
+      isEventStream = false
+    )
+    val spec = OpenApiSpec.generate(info, Vector(route))
+    val output = json(spec)
+
+    assert(
+      output.contains("\"oneOf\":[{\"type\":\"integer\",\"format\":\"int32\"},{\"type\":\"string\"}]"),
+      s"Expected inline untagged oneOf: $output"
+    )
+    assert(!output.contains("\"discriminator\""), s"Anonymous union must be untagged: $output")
+  }
+
+  test("oneOf nested inside an object field registers its variants") {
+    val envelope = TypeSchema.ObjectSchema(
+      "Envelope",
+      Vector(
+        FieldSchema(
+          "shape",
+          TypeSchema.OneOfSchema(
+            "Shape",
+            Vector(circleVariant, rectangleVariant),
+            Some("_type"),
+            Map("Circle" -> "Circle", "Rectangle" -> "Rectangle")
+          ),
+          required = true
+        )
+      )
+    )
+    val route = OperationSchema(
+      pathTemplate = "/envelope",
+      method = "GET",
+      parameters = Vector.empty,
+      requestBody = None,
+      responseStatus = 200,
+      responseBody = Some(envelope),
+      isEventStream = false
+    )
+    val spec = OpenApiSpec.generate(info, Vector(route))
+    val output = json(spec)
+
+    assert(output.contains("\"Circle\":{"), s"Missing Circle component: $output")
+    assert(output.contains("\"Rectangle\":{"), s"Missing Rectangle component: $output")
+    assert(output.contains("\"Shape\":{"), s"Missing Shape component: $output")
+  }
+
   test("servers are rendered at the top level") {
     val spec = OpenApiSpec.generate(info.copy(servers = List("https://api.example.com")), Vector(getRoute))
     val output = json(spec)

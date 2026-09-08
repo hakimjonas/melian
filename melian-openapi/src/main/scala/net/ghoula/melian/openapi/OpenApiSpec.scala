@@ -300,6 +300,38 @@ object OpenApiSpec {
           )
         )
 
+      case oneOf: TypeSchema.OneOfSchema =>
+        // A named union registered in components renders as a bare `$ref` (mirroring
+        // ObjectSchema), so the oneOf definition appears exactly once. Anonymous unions render
+        // inline; ObjectSchema variants always emit `$ref`s because the registry collects every
+        // variant it encounters, so the references resolve.
+        if oneOf.name.nonEmpty && components.schemas.contains(oneOf.name) then
+          JsonValue.Object(Map("$ref" -> JsonValue.Str(s"#/components/schemas/${oneOf.name}")))
+        else {
+          val variantRefs = oneOf.variants.map {
+            case obj: TypeSchema.ObjectSchema =>
+              JsonValue.Object(Map("$ref" -> JsonValue.Str(s"#/components/schemas/${obj.name}")))
+            case other => schemaToJson(other, components)
+          }
+          val fields = scala.collection.mutable.Map[String, JsonValue](
+            "oneOf" -> JsonValue.Array(variantRefs.toList)
+          )
+          oneOf.discriminatorProperty.foreach { prop =>
+            val discFields = scala.collection.mutable.Map[String, JsonValue](
+              "propertyName" -> JsonValue.Str(prop)
+            )
+            if oneOf.mapping.nonEmpty then
+              discFields("mapping") = JsonValue.Object(
+                oneOf.mapping.map { case (value, target) =>
+                  value -> JsonValue.Str(s"#/components/schemas/$target")
+                }
+              )
+            fields("discriminator") = JsonValue.Object(discFields.toMap)
+          }
+          oneOf.description.foreach(d => fields("description") = JsonValue.Str(d))
+          JsonValue.Object(fields.toMap)
+        }
+
       case TypeSchema.Ref(name) =>
         JsonValue.Object(Map("$ref" -> JsonValue.Str(s"#/components/schemas/$name")))
 
