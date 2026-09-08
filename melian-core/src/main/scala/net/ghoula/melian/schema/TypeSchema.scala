@@ -18,6 +18,19 @@ enum TypeSchema derives CanEqual {
   case ArraySchema(items: TypeSchema)
   case OptionalSchema(inner: TypeSchema)
   case EnumSchema(name: String, values: Vector[String])
+
+  /** A tagged or untagged union: ADT enums and sealed hierarchies emit one variant per case plus a
+    * `caseLabel -> variantName` mapping; anonymous `A | B` unions emit an empty name, no
+    * discriminator, and inline (often primitive) variants.
+    */
+  case OneOfSchema(
+    name: String,
+    variants: Vector[TypeSchema],
+    discriminatorProperty: Option[String] = Some("_type"),
+    mapping: Map[String, String] = Map.empty,
+    description: Option[String] = None
+  )
+
   case Ref(name: String)
   case EventStreamSchema
   case UnitSchema

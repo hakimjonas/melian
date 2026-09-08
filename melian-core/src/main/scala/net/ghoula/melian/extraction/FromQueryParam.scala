@@ -1,6 +1,7 @@
 package net.ghoula.melian.extraction
 
 import java.util.UUID
+import scala.deriving.Mirror
 
 import net.ghoula.eru.Eru
 import net.ghoula.melian.{ExtractionError, ExtractionSource}
@@ -44,6 +45,15 @@ object FromQueryParam {
     def parse(value: String, paramName: String): Eru[ExtractionError, UUID] =
       ParsePrimitive.uuid(value, src, paramName)
   }
+
+  /** Derives extraction for a parameterless Scala 3 enum: the wire value must equal a case label
+    * exactly (`Active`, not `active`). Parameterized ADT enums are rejected at compile time — bind
+    * them in JSON bodies instead.
+    */
+  inline given derivedEnumQuery[E <: scala.reflect.Enum](using
+    m: Mirror.SumOf[E]
+  ): FromQueryParam[E] =
+    ${ EnumExtraction.fromQueryParamImpl[E, m.MirroredElemTypes, m.MirroredElemLabels]('m) }
 
   given [A](using inner: FromQueryParam[A]): FromQueryParam[Option[A]] with {
     def parse(value: String, paramName: String): Eru[ExtractionError, Option[A]] =

@@ -1,6 +1,7 @@
 package net.ghoula.melian.extraction
 
 import java.util.UUID
+import scala.deriving.Mirror
 
 import net.ghoula.eru.Eru
 import net.ghoula.melian.{ExtractionError, ExtractionSource}
@@ -39,4 +40,13 @@ object FromPathSegment {
     def parse(segment: String, paramName: String): Eru[ExtractionError, UUID] =
       ParsePrimitive.uuid(segment, src, paramName)
   }
+
+  /** Derives extraction for a parameterless Scala 3 enum: the wire value must equal a case label
+    * exactly (`Active`, not `active`). Parameterized ADT enums are rejected at compile time — bind
+    * them in JSON bodies instead.
+    */
+  inline given derivedEnumPath[E <: scala.reflect.Enum](using
+    m: Mirror.SumOf[E]
+  ): FromPathSegment[E] =
+    ${ EnumExtraction.fromPathSegmentImpl[E, m.MirroredElemTypes, m.MirroredElemLabels]('m) }
 }
