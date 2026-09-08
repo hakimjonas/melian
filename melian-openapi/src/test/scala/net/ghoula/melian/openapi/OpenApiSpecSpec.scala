@@ -344,6 +344,26 @@ class OpenApiSpecSpec extends FunSuite {
     assert(output.contains("ProblemDetails"), s"Missing ProblemDetails component: $output")
   }
 
+  test("ProblemDetails errors reference the FieldError component") {
+    val spec = OpenApiSpec.generate(info, Vector(getRoute))
+    val output = json(spec)
+
+    assert(output.contains("\"FieldError\":{"), s"Missing FieldError component: $output")
+    assert(
+      output.contains(
+        "\"errors\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/components/schemas/FieldError\"}}"
+      ),
+      s"errors items must be a FieldError ref: $output"
+    )
+    // Field-level error contract: path and detail required, code optional.
+    assert(
+      output.contains(
+        "\"FieldError\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"},\"detail\":{\"type\":\"string\"},\"code\":{\"type\":\"string\"}},\"required\":[\"path\",\"detail\"]}"
+      ),
+      s"FieldError shape mismatch: $output"
+    )
+  }
+
   test("request body renders multiple media types for Coded bodies") {
     val op = OperationSchema(
       pathTemplate = "/upload",
