@@ -236,9 +236,9 @@ object OpenApiSpec {
     )
   }
 
-  /** Melian's per-field error shape as rendered by [[net.ghoula.melian.router.ProblemDetails]].
-    * The wire key for the message is `detail` (the Scala field is `message`), and `code` is
-    * present only when the validator supplied one.
+  /** Melian's per-field error shape as rendered by [[net.ghoula.melian.router.ProblemDetails]]. The
+    * wire key for the message is `detail` (the Scala field is `message`), and `code` is present
+    * only when the validator supplied one.
     */
   private def fieldErrorSchema: JsonValue =
     JsonValue.Object(
@@ -256,8 +256,8 @@ object OpenApiSpec {
     )
 
   /** RFC 9457 problem-details shape as emitted by [[net.ghoula.melian.router.ProblemDetails]]. The
-    * `errors` array carries Melian's structured per-field/per-source detail, referenced through
-    * the [[fieldErrorSchema]] component.
+    * `errors` array carries Melian's structured per-field/per-source detail, referenced through the
+    * [[fieldErrorSchema]] component.
     */
   private def problemDetailsSchema: JsonValue =
     JsonValue.Object(
