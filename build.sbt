@@ -60,10 +60,10 @@ val sharedScalacOptions: Seq[String] = Seq(
 
 // ===== Dependency Versions =====
 val eruHttpVersion: String = "1.0.0-alpha.6"
-val saratiVersion: String = "1.0.0-alpha.5"
-val rumilVersion: String = "1.0.0-alpha.13"
+val saratiVersion: String = "1.0.0-alpha.6"
+val rumilVersion: String = "1.0.0-alpha.15"
 val valarVersion: String = "0.6.0"
-val munitVersion: String = "1.3.5"
+val munitVersion: String = "1.3.6"
 
 // ===== Modules =====
 
@@ -149,7 +149,7 @@ lazy val docTool = project
     scalacOptions ++= sharedScalacOptions,
     publish / skip := true,
     libraryDependencies ++= Seq(
-      "org.scalameta" %% "scalameta" % "4.17.3",
+      "org.scalameta" %% "scalameta" % "4.17.4",
       "org.scalatest" %% "scalatest" % "3.2.20" % Test
     ),
     Compile / run / mainClass := Some("net.ghoula.melian.doctool.DocCoverageMain")
