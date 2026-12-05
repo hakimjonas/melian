@@ -2,11 +2,9 @@ ThisBuild / scalaVersion := "3.9.0"
 ThisBuild / organization := "net.ghoula"
 ThisBuild / organizationName := "Hakim Jonas Ghoula"
 ThisBuild / versionScheme := Some("early-semver")
-ThisBuild / semanticdbEnabled := true
-ThisBuild / semanticdbVersion := scalafixSemanticdb.revision
 
-ThisBuild / licenses := Seq("LGPL-3.0-or-later" -> url("https://www.gnu.org/licenses/lgpl-3.0.txt"))
-ThisBuild / homepage := Some(url("https://github.com/hakimjonas/melian"))
+ThisBuild / licenses := Seq("LGPL-3.0-or-later" -> uri("https://www.gnu.org/licenses/lgpl-3.0.txt"))
+ThisBuild / homepage := Some(uri("https://github.com/hakimjonas/melian"))
 ThisBuild / description := "A zero-reflection, compile-time web framework for Scala 3 built on the Arda ecosystem"
 // Validate quotes/splices at expansion time: the test suites exercise every RouteMacros
 // expansion, so ill-typed trees surface in CI, not at user sites.
@@ -16,12 +14,12 @@ ThisBuild / developers := List(
     id = "hakimjonas",
     name = "Hakim Jonas Ghoula",
     email = "hakim@ghoula.net",
-    url = url("https://github.com/hakimjonas")
+    url = uri("https://github.com/hakimjonas")
   )
 )
 ThisBuild / scmInfo := Some(
   ScmInfo(
-    url("https://github.com/hakimjonas/melian"),
+    uri("https://github.com/hakimjonas/melian"),
     "scm:git@github.com:hakimjonas/melian.git"
   )
 )
@@ -42,24 +40,18 @@ ThisBuild / pomIncludeRepository := { _ => false }
 ThisBuild / Test / publishArtifact := false
 
 // ===== Compiler Settings =====
-javacOptions ++= Seq("--release", "25")
-
-val sharedScalacOptions: Seq[String] = Seq(
-  "-deprecation",
-  "-feature",
+ThisBuild / ghoulaScalacOptionsExtra := Seq(
   "-unchecked",
-  "-Werror",
   "-Yexplicit-nulls",
   "-language:strictEquality",
   "-Wsafe-init",
-  "-Wunused:all",
   "-Wvalue-discard",
-  "-Wrecurse-with-default",
-  "-no-indent"
+  "-Wrecurse-with-default"
 )
+ThisBuild / ghoulaScalafixStrict := true
 
 // ===== Dependency Versions =====
-val eruHttpVersion: String = "1.0.0-alpha.6"
+val eruHttpVersion: String = "1.0.0-alpha.8"
 val saratiVersion: String = "1.0.0-alpha.6"
 val rumilVersion: String = "1.0.0-alpha.15"
 val valarVersion: String = "0.7.0"
@@ -70,7 +62,6 @@ val munitVersion: String = "1.3.6"
 lazy val core = (project in file("melian-core"))
   .settings(
     name := "melian-core",
-    scalacOptions ++= sharedScalacOptions,
     libraryDependencies ++= Seq(
       "net.ghoula" %% "eru-http-core" % eruHttpVersion,
       "org.scalameta" %% "munit" % munitVersion % Test
@@ -82,7 +73,6 @@ lazy val core = (project in file("melian-core"))
 lazy val router = (project in file("melian-router"))
   .settings(
     name := "melian-router",
-    scalacOptions ++= sharedScalacOptions,
     libraryDependencies ++= Seq(
       "net.ghoula" %% "sarati" % saratiVersion,
       "net.ghoula" %% "rumil-parsers" % rumilVersion,
@@ -101,7 +91,6 @@ lazy val router = (project in file("melian-router"))
 lazy val openapi = (project in file("melian-openapi"))
   .settings(
     name := "melian-openapi",
-    scalacOptions ++= sharedScalacOptions,
     libraryDependencies ++= Seq(
       "net.ghoula" %% "sarati" % saratiVersion,
       "org.scalameta" %% "munit" % munitVersion % Test
@@ -114,7 +103,6 @@ lazy val openapi = (project in file("melian-openapi"))
 lazy val server = (project in file("melian-server"))
   .settings(
     name := "melian-server",
-    scalacOptions ++= sharedScalacOptions,
     libraryDependencies ++= Seq(
       "net.ghoula" %% "eru-http-server" % eruHttpVersion,
       // ACME provisioning (DESIGN.md Section 14.1): TLS is eru-http's domain; Melian wires the
@@ -130,7 +118,6 @@ lazy val server = (project in file("melian-server"))
 lazy val testKit = (project in file("melian-test"))
   .settings(
     name := "melian-test",
-    scalacOptions ++= sharedScalacOptions,
     libraryDependencies ++= Seq(
       // The websocket helper runs a live server and drives it with eru-http's own client.
       "net.ghoula" %% "eru-http-server" % eruHttpVersion,
@@ -146,7 +133,6 @@ lazy val docTool = project
   .in(file("docTool"))
   .settings(
     name := "melian-doc-tool",
-    scalacOptions ++= sharedScalacOptions,
     publish / skip := true,
     libraryDependencies ++= Seq(
       "org.scalameta" %% "scalameta" % "4.17.4",
@@ -168,7 +154,7 @@ addCommandAlias(
   "core/Test/testFull; router/Test/testFull; openapi/Test/testFull; server/Test/testFull; testKit/Test/testFull; docTool/Test/testFull"
 )
 addCommandAlias("prepare", "scalafmtAll; scalafmtSbt; scalafixAll")
-addCommandAlias("check", "docCoverage; scalafixAll --check; scalafmtCheckAll; scalafmtSbtCheck")
+addCommandAlias("check", "ghoulaCheckVersions; docCoverage; scalafixAll --check; scalafmtCheckAll; scalafmtSbtCheck")
 addCommandAlias(
   "docCoverage",
   "docTool/run check doc-coverage.json melian-core/src/main/scala melian-router/src/main/scala melian-openapi/src/main/scala melian-server/src/main/scala melian-test/src/main/scala"
