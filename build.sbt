@@ -5,8 +5,8 @@ ThisBuild / versionScheme := Some("early-semver")
 ThisBuild / semanticdbEnabled := true
 ThisBuild / semanticdbVersion := scalafixSemanticdb.revision
 
-ThisBuild / licenses := Seq("LGPL-3.0-or-later" -> url("https://www.gnu.org/licenses/lgpl-3.0.txt"))
-ThisBuild / homepage := Some(url("https://github.com/hakimjonas/melian"))
+ThisBuild / licenses := Seq("LGPL-3.0-or-later" -> uri("https://www.gnu.org/licenses/lgpl-3.0.txt"))
+ThisBuild / homepage := Some(uri("https://github.com/hakimjonas/melian"))
 ThisBuild / description := "A zero-reflection, compile-time web framework for Scala 3 built on the Arda ecosystem"
 // Validate quotes/splices at expansion time: the test suites exercise every RouteMacros
 // expansion, so ill-typed trees surface in CI, not at user sites.
@@ -16,12 +16,12 @@ ThisBuild / developers := List(
     id = "hakimjonas",
     name = "Hakim Jonas Ghoula",
     email = "hakim@ghoula.net",
-    url = url("https://github.com/hakimjonas")
+    url = uri("https://github.com/hakimjonas")
   )
 )
 ThisBuild / scmInfo := Some(
   ScmInfo(
-    url("https://github.com/hakimjonas/melian"),
+    uri("https://github.com/hakimjonas/melian"),
     "scm:git@github.com:hakimjonas/melian.git"
   )
 )
@@ -59,7 +59,7 @@ val sharedScalacOptions: Seq[String] = Seq(
 )
 
 // ===== Dependency Versions =====
-val eruHttpVersion: String = "1.0.0-alpha.6"
+val eruHttpVersion: String = "1.0.0-alpha.8"
 val saratiVersion: String = "1.0.0-alpha.6"
 val rumilVersion: String = "1.0.0-alpha.15"
 val valarVersion: String = "0.7.0"
