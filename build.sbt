@@ -55,7 +55,7 @@ val eruHttpVersion: String = "1.0.0-alpha.8"
 val saratiVersion: String = "1.0.0-alpha.6"
 val rumilVersion: String = "1.0.0-alpha.15"
 val valarVersion: String = "0.7.0"
-val munitVersion: String = "1.3.6"
+val munitVersion: String = "1.3.7"
 
 // ===== Modules =====
 
